@@ -7,10 +7,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
-  "dependencies": {
-    "node-media-server": "file:../better-Node-Media-Server"
-  },
+  "dependencies": {},
   "devDependencies": {
+    "@types/node": "^24.0.0",
     "typescript": "^5.0.0"
   },
   "license": "MIT"

@@ -2,7 +2,7 @@
 
 LiveSuite 的声明式流服务器接口。业务侧声明协议、端口、推流入口和拉流入口，然后调用 `start()` 即可启动对应协议的服务。
 
-底层当前适配 `node-media-server`，但 LiveSuite 主进程不需要直接依赖 NMS。后续替换 fork 或新增协议时，优先改本包内部适配层。
+本包不依赖 `node-media-server`。协议实现通过 adapter 注册，RTMP/HTTP-FLV 是内置 adapter；未来自定义 TCP/UDP 协议只需要声明协议形态并注册同名 adapter。
 
 ## 安装与构建
 
@@ -95,9 +95,44 @@ HTTP-FLV 播放：
 - `StreamServerDeclaration`：完整服务声明，包含要启动的协议。
 - `RtmpProtocolDeclaration`：RTMP 端口、推流和拉流能力声明。
 - `HttpProtocolDeclaration`：HTTP 播放端口和 HTTP-FLV/WS-FLV 播放入口声明。
+- `ProtocolShapeDeclaration`：自定义协议形态声明，包含 transport、framing、reliability。
+- `registerProtocolAdapter()`：注册自定义协议 adapter，运行时会按 `protocol` 名称匹配。
 - `createStreamServer()`：创建控制器，业务层只需要使用这个工厂函数。
 - `DeclarativeStreamServer.start()`：启动声明中启用的协议服务。
 - `DeclarativeStreamServer.stop()`：停止服务并释放端口。
 - `DeclarativeStreamServer.onEvent()`：监听推流、断流、播放连接、播放断开和错误。
 - `DeclarativeStreamServer.snapshot()`：获取当前推流端和播放端连接快照。
 - `DeclarativeStreamServer.describe()`：根据声明生成推流、拉流、HTTP 播放地址。
+
+## 自定义 UDP 协议形态
+
+UDP 协议可能没有重传机制，所以声明中必须显式描述可靠性策略：
+
+```ts
+const declaration = {
+  protocols: {
+    custom: [{
+      protocol: 'livesuite-low-latency-v1',
+      transport: { kind: 'udp', port: 25000 },
+      framing: { kind: 'datagram', maxFrameBytes: 1200 },
+      reliability: {
+        mode: 'best-effort',
+        lossToleranceRatio: 0.03,
+        jitterBufferMs: 30,
+        reorderWindowMs: 12,
+        dropLatePackets: true,
+      },
+      publish: {
+        direction: 'publish',
+        routes: [{ app: 'live', name: 'stream' }],
+      },
+      play: {
+        direction: 'play',
+        routes: [{ app: 'live', name: 'stream' }],
+      },
+    }],
+  },
+};
+```
+
+运行时会拒绝 `transport.kind: 'udp'` 同时声明 `reliability.mode: 'reliable'` 的配置，避免把无重传协议误当作可靠流处理。
