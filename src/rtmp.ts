@@ -13,6 +13,7 @@ type RtmpMessage = {
 
 type ChunkState = {
   timestamp: number;
+  timestampDelta: number;
   messageLength: number;
   typeId: number;
   streamId: number;
@@ -192,7 +193,7 @@ const FP_KEY = Buffer.concat([
 const FMS_KEY = Buffer.concat([
   Buffer.from('Genuine Adobe Flash Media Server 001', 'ascii'),
   Buffer.from([
-    0xf0, 0xee, 0xc2, 0x4a, 0x80, 0x68, 0xbe, 0xe8, 0x2e, 0x00, 0xd0, 0xd1, 0x03, 0x9e, 0x7e, 0x57,
+    0xf0, 0xee, 0xc2, 0x4a, 0x80, 0x68, 0xbe, 0xe8, 0x2e, 0x00, 0xd0, 0xd1, 0x02, 0x9e, 0x7e, 0x57,
     0x6e, 0xec, 0x5d, 0x2d, 0x29, 0x80, 0x6f, 0xab, 0x93, 0xb8, 0xe6, 0x36, 0xcf, 0xeb, 0x31, 0xae,
   ]),
 ]);
@@ -370,13 +371,21 @@ class RtmpConnection {
     if (this.buffer.length < offset + headerLength) return null;
 
     let timestamp = state?.timestamp ?? 0;
+    let timestampDelta = state?.timestampDelta ?? 0;
     let messageLength = state?.messageLength ?? 0;
     let typeId = state?.typeId ?? 0;
     let streamId = state?.streamId ?? 0;
 
     if (fmt === 0 || fmt === 1 || fmt === 2) {
-      timestamp = readUInt24BE(this.buffer, offset);
+      const headerTimestamp = readUInt24BE(this.buffer, offset);
       offset += 3;
+      if (fmt === 0) {
+        timestamp = headerTimestamp;
+        timestampDelta = 0;
+      } else {
+        timestampDelta = headerTimestamp;
+        timestamp = (state?.timestamp ?? 0) + timestampDelta;
+      }
       if (fmt === 0 || fmt === 1) {
         messageLength = readUInt24BE(this.buffer, offset);
         offset += 3;
@@ -388,13 +397,16 @@ class RtmpConnection {
       }
     } else if (!state) {
       throw new Error('RTMP continuation chunk has no previous state.');
+    } else if (state.received >= state.messageLength) {
+      timestamp = state.timestamp + state.timestampDelta;
     }
 
     const previous = this.chunks.get(csid);
     const current: ChunkState = previous && fmt === 3 && previous.received < previous.messageLength
       ? previous
-      : { timestamp, messageLength, typeId, streamId, received: 0, parts: [] };
+      : { timestamp, timestampDelta, messageLength, typeId, streamId, received: 0, parts: [] };
     current.timestamp = timestamp;
+    current.timestampDelta = timestampDelta;
     current.messageLength = messageLength;
     current.typeId = typeId;
     current.streamId = streamId;
