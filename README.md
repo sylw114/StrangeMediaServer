@@ -2,7 +2,7 @@
 
 LiveSuite 的声明式流服务器接口。业务侧声明协议、端口、推流能力和拉流能力，然后调用 `start()` 即可启动对应协议的服务。流路径由客户端动态决定，例如 `/live/stream`、`/z/abc` 都不需要提前注册。
 
-本包不依赖 `node-media-server`。协议实现通过 adapter 注册，RTMP/HTTP-FLV 是内置 adapter；未来自定义 TCP/UDP 协议只需要声明协议形态并注册同名 adapter。
+本包不依赖 `node-media-server`。协议实现通过 adapter 注册，RTMP 是内置 adapter；HTTP-FLV 是可声明的播放出口，适合把 ffplay 等工具无法直接播放的自定义协议转成通用拉流面。
 
 ## 安装与构建
 
@@ -31,13 +31,6 @@ const server = createStreamServer({
         direction: 'play',
       },
     },
-    http: {
-      enabled: true,
-      port: 8000,
-      playback: {
-        kind: ['flv'],
-      },
-    },
   },
 });
 
@@ -54,9 +47,7 @@ server.start();
 
 - RTMP 推流：`rtmp://localhost:1935/live/stream`
 - RTMP 拉流：`rtmp://localhost:1935/live/stream`
-- HTTP-FLV 播放：`http://localhost:8000/live/stream.flv`
 - 任意路径推流：`rtmp://localhost:1935/z/abc`
-- 任意路径 HTTP-FLV：`http://localhost:8000/z/abc.flv`
 
 可通过 `server.describe(host)` 获取运行时地址模板，并把 `host` 替换为局域网 IP。
 
@@ -89,18 +80,13 @@ RTMP 拉流：
 & $ffplay rtmp://localhost:1935/live/stream
 ```
 
-HTTP-FLV 播放：
-
-```powershell
-& $ffplay http://localhost:8000/live/stream.flv
-```
-
 ## 接口说明
 
 - `StreamServerDeclaration`：完整服务声明，包含要启动的协议。
 - `RtmpProtocolDeclaration`：RTMP 端口、推流和拉流能力声明；不限制流路径。
-- `HttpProtocolDeclaration`：HTTP 播放端口和 HTTP-FLV 播放能力声明；按请求路径动态拉取。
+- `HttpProtocolDeclaration`：顶层 HTTP 播放端口和 HTTP-FLV 播放能力声明；用于需要全局 HTTP 出口的内置协议组合。
 - `ProtocolShapeDeclaration`：自定义协议形态声明，包含 transport、framing、reliability。
+- `HttpPlaybackDeclaration`：协议级 HTTP 拉流出口声明；自定义协议可以用它把私有传输暴露成 HTTP-FLV 等通用格式。
 - `registerProtocolAdapter()`：注册自定义协议 adapter，运行时会按 `protocol` 名称匹配。
 - `createStreamServer()`：创建控制器，业务层只需要使用这个工厂函数。
 - `DeclarativeStreamServer.start()`：启动声明中启用的协议服务。
@@ -133,9 +119,26 @@ const declaration = {
       play: {
         direction: 'play',
       },
+      httpPlayback: {
+        enabled: true,
+        port: 25001,
+        kind: ['flv'],
+      },
     }],
   },
 };
 ```
 
 运行时会拒绝 `transport.kind: 'udp'` 同时声明 `reliability.mode: 'reliable'` 的配置，避免把无重传协议误当作可靠流处理。
+
+`httpPlayback` 是协议级出口，不会限制流路径。上面的声明会生成类似 `http://localhost:25001/{app}/{stream}.flv` 的地址模板；adapter 可以按自己的协议形态把 `/z/abc` 这样的任意流路径转成 HTTP 响应。
+
+## 自定义协议 HTTP 拉流测试
+
+仓库包含一个最小 UDP fixture adapter，用来验证“自定义协议声明 HTTP 拉流出口”：
+
+```bash
+npm run test:custom-http
+```
+
+测试会启动 UDP 自定义协议端口，向 `/z/abc` 推入一帧数据，然后通过 `http://127.0.0.1:29136/z/abc.flv` 拉回并校验内容，同时确认未发布路径返回 404。

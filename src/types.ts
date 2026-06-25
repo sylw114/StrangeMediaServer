@@ -53,6 +53,19 @@ export interface StreamEndpointDeclaration {
 }
 
 /**
+ * 声明某个协议额外暴露 HTTP 拉流出口。
+ * 该声明适合 ffplay 等工具无法直接播放的自定义协议，用 HTTP-FLV 等通用格式做调试/播放面。
+ */
+export interface HttpPlaybackDeclaration {
+  enabled: true;
+  port: number;
+  bind?: string;
+  kind: HttpPlaybackKind[];
+  /** 可选示例播放路径；省略时表示 HTTP 出口按实际请求路径动态拉取。 */
+  routes?: StreamRouteDeclaration[];
+}
+
+/**
  * 通用协议形态声明。
  * 自定义协议只要声明 protocol、transport、framing、reliability，并注册同名 adapter 即可启动。
  */
@@ -63,6 +76,7 @@ export interface ProtocolShapeDeclaration {
   reliability: ReliabilityDeclaration;
   publish?: StreamEndpointDeclaration;
   play?: StreamEndpointDeclaration;
+  httpPlayback?: HttpPlaybackDeclaration;
   options?: Record<string, unknown>;
 }
 
@@ -90,11 +104,7 @@ export interface HttpProtocolDeclaration {
   enabled: true;
   port: number;
   bind?: string;
-  playback?: {
-    kind: HttpPlaybackKind[];
-    /** 可选示例播放路径；省略时 HTTP-FLV 按实际请求路径动态拉取。 */
-    routes?: StreamRouteDeclaration[];
-  };
+  playback?: Omit<HttpPlaybackDeclaration, 'enabled' | 'port' | 'bind'>;
 }
 
 /**

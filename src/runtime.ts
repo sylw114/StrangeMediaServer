@@ -49,6 +49,9 @@ function routeExamples(routes: StreamRouteDeclaration[] | undefined) {
 
 function validateCustomProtocol(protocol: ProtocolShapeDeclaration) {
   assertPort(protocol.transport.port, protocol.protocol);
+  if (protocol.httpPlayback?.enabled) {
+    assertPort(protocol.httpPlayback.port, `${protocol.protocol} HTTP playback`);
+  }
   if (protocol.transport.kind === 'udp' && protocol.reliability.mode === 'reliable') {
     throw new Error(`${protocol.protocol} uses UDP, so declare best-effort, selective-retransmit, or fec reliability.`);
   }
@@ -96,6 +99,39 @@ export function describeStreamServer(declaration: StreamServerDeclaration, host 
 
   for (const protocol of declaration.protocols.custom ?? []) {
     validateCustomProtocol(protocol);
+    if (protocol.publish) {
+      const publishRoutes = routeExamples(protocol.publish.routes);
+      if (!publishRoutes) {
+        publish.push(`${protocol.protocol}://${host}:${protocol.transport.port}/{app}/{stream}`);
+      } else {
+        for (const route of publishRoutes) {
+          const normalized = normalizeRoute(route);
+          publish.push(`${protocol.protocol}://${host}:${protocol.transport.port}/${normalized.app}/${normalized.name}`);
+        }
+      }
+    }
+    if (protocol.play) {
+      const playRoutes = routeExamples(protocol.play.routes);
+      if (!playRoutes) {
+        play.push(`${protocol.protocol}://${host}:${protocol.transport.port}/{app}/{stream}`);
+      } else {
+        for (const route of playRoutes) {
+          const normalized = normalizeRoute(route);
+          play.push(`${protocol.protocol}://${host}:${protocol.transport.port}/${normalized.app}/${normalized.name}`);
+        }
+      }
+    }
+    if (protocol.httpPlayback?.enabled) {
+      const playbackRoutes = routeExamples(protocol.httpPlayback.routes);
+      if (!playbackRoutes) {
+        httpPlayback.push(`http://${host}:${protocol.httpPlayback.port}/{app}/{stream}.flv`);
+      } else {
+        for (const route of playbackRoutes) {
+          const normalized = normalizeRoute(route);
+          httpPlayback.push(`http://${host}:${protocol.httpPlayback.port}/${normalized.app}/${normalized.name}.flv`);
+        }
+      }
+    }
   }
 
   return { declaration, urls: { publish, play, httpPlayback } };

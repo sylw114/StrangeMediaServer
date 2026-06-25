@@ -5,7 +5,8 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "test:custom-http": "npm run build && node tests/custom-http-playback.js"
   },
   "dependencies": {},
   "devDependencies": {
