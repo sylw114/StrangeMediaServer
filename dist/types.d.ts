@@ -30,8 +30,8 @@ export interface FramingDeclaration {
     maxFrameBytes?: number;
 }
 /**
- * 声明一个流地址命名空间，例如 RTMP 的 /live/stream。
- * app 是一级路径，name 是默认流名；实际推流时仍可使用同 app 下的其他流名。
+ * 声明一个示例流地址命名空间，例如 RTMP 的 /live/stream。
+ * 该声明只用于生成文档/提示地址，不用于限制客户端实际推拉流路径。
  */
 export interface StreamRouteDeclaration {
     app: string;
@@ -40,10 +40,11 @@ export interface StreamRouteDeclaration {
 /**
  * 声明某个协议允许承担的角色。
  * publish 表示允许推流进入服务器，play 表示允许客户端从服务器拉流播放。
+ * routes 是可选示例；省略时代表该方向接受协议能表达的任意流路径。
  */
 export interface StreamEndpointDeclaration {
     direction: StreamDirection;
-    routes: StreamRouteDeclaration[];
+    routes?: StreamRouteDeclaration[];
 }
 /**
  * 通用协议形态声明。
@@ -83,7 +84,8 @@ export interface HttpProtocolDeclaration {
     bind?: string;
     playback?: {
         kind: HttpPlaybackKind[];
-        routes: StreamRouteDeclaration[];
+        /** 可选示例播放路径；省略时 HTTP-FLV 按实际请求路径动态拉取。 */
+        routes?: StreamRouteDeclaration[];
     };
 }
 /**

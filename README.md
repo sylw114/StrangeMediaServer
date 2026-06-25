@@ -1,6 +1,6 @@
 # @livesuite/stream-server
 
-LiveSuite 的声明式流服务器接口。业务侧声明协议、端口、推流入口和拉流入口，然后调用 `start()` 即可启动对应协议的服务。
+LiveSuite 的声明式流服务器接口。业务侧声明协议、端口、推流能力和拉流能力，然后调用 `start()` 即可启动对应协议的服务。流路径由客户端动态决定，例如 `/live/stream`、`/z/abc` 都不需要提前注册。
 
 本包不依赖 `node-media-server`。协议实现通过 adapter 注册，RTMP/HTTP-FLV 是内置 adapter；未来自定义 TCP/UDP 协议只需要声明协议形态并注册同名 adapter。
 
@@ -26,11 +26,9 @@ const server = createStreamServer({
       port: 1935,
       publish: {
         direction: 'publish',
-        routes: [{ app: 'live', name: 'stream' }],
       },
       play: {
         direction: 'play',
-        routes: [{ app: 'live', name: 'stream' }],
       },
     },
     http: {
@@ -38,7 +36,6 @@ const server = createStreamServer({
       port: 8000,
       playback: {
         kind: ['flv'],
-        routes: [{ app: 'live', name: 'stream' }],
       },
     },
   },
@@ -53,13 +50,15 @@ server.start();
 
 ## 地址规则
 
-声明 `{ app: 'live', name: 'stream' }` 后，默认地址为：
+路径不做白名单限制，客户端推到哪里，服务端就按该路径创建流。比如：
 
 - RTMP 推流：`rtmp://localhost:1935/live/stream`
 - RTMP 拉流：`rtmp://localhost:1935/live/stream`
 - HTTP-FLV 播放：`http://localhost:8000/live/stream.flv`
+- 任意路径推流：`rtmp://localhost:1935/z/abc`
+- 任意路径 HTTP-FLV：`http://localhost:8000/z/abc.flv`
 
-可通过 `server.describe(host)` 获取运行时地址列表，并把 `host` 替换为局域网 IP。
+可通过 `server.describe(host)` 获取运行时地址模板，并把 `host` 替换为局域网 IP。
 
 ## FFmpeg 测试
 
@@ -78,6 +77,12 @@ $ffprobe = Join-Path $ffmpegDir 'ffprobe.exe'
 & $ffmpeg -re -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=frequency=1000 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv rtmp://localhost:1935/live/stream
 ```
 
+也可以推到任意路径：
+
+```powershell
+& $ffmpeg -re -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=frequency=1000 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv rtmp://localhost:1935/z/abc
+```
+
 RTMP 拉流：
 
 ```powershell
@@ -93,8 +98,8 @@ HTTP-FLV 播放：
 ## 接口说明
 
 - `StreamServerDeclaration`：完整服务声明，包含要启动的协议。
-- `RtmpProtocolDeclaration`：RTMP 端口、推流和拉流能力声明。
-- `HttpProtocolDeclaration`：HTTP 播放端口和 HTTP-FLV/WS-FLV 播放入口声明。
+- `RtmpProtocolDeclaration`：RTMP 端口、推流和拉流能力声明；不限制流路径。
+- `HttpProtocolDeclaration`：HTTP 播放端口和 HTTP-FLV 播放能力声明；按请求路径动态拉取。
 - `ProtocolShapeDeclaration`：自定义协议形态声明，包含 transport、framing、reliability。
 - `registerProtocolAdapter()`：注册自定义协议 adapter，运行时会按 `protocol` 名称匹配。
 - `createStreamServer()`：创建控制器，业务层只需要使用这个工厂函数。
@@ -124,11 +129,9 @@ const declaration = {
       },
       publish: {
         direction: 'publish',
-        routes: [{ app: 'live', name: 'stream' }],
       },
       play: {
         direction: 'play',
-        routes: [{ app: 'live', name: 'stream' }],
       },
     }],
   },

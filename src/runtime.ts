@@ -43,6 +43,10 @@ function normalizeRoute(route: StreamRouteDeclaration) {
   return { app, name, path: `/${app}/${name}` };
 }
 
+function routeExamples(routes: StreamRouteDeclaration[] | undefined) {
+  return routes && routes.length > 0 ? routes : null;
+}
+
 function validateCustomProtocol(protocol: ProtocolShapeDeclaration) {
   assertPort(protocol.transport.port, protocol.protocol);
   if (protocol.transport.kind === 'udp' && protocol.reliability.mode === 'reliable') {
@@ -57,21 +61,36 @@ export function describeStreamServer(declaration: StreamServerDeclaration, host 
 
   const rtmp = declaration.protocols.rtmp;
   if (rtmp?.enabled) {
-    for (const route of rtmp.publish?.routes ?? []) {
-      const normalized = normalizeRoute(route);
-      publish.push(`rtmp://${host}:${rtmp.port}/${normalized.app}/${normalized.name}`);
+    const publishRoutes = routeExamples(rtmp.publish?.routes);
+    if (rtmp.publish && !publishRoutes) {
+      publish.push(`rtmp://${host}:${rtmp.port}/{app}/{stream}`);
+    } else {
+      for (const route of publishRoutes ?? []) {
+        const normalized = normalizeRoute(route);
+        publish.push(`rtmp://${host}:${rtmp.port}/${normalized.app}/${normalized.name}`);
+      }
     }
-    for (const route of rtmp.play?.routes ?? []) {
-      const normalized = normalizeRoute(route);
-      play.push(`rtmp://${host}:${rtmp.port}/${normalized.app}/${normalized.name}`);
+    const playRoutes = routeExamples(rtmp.play?.routes);
+    if (rtmp.play && !playRoutes) {
+      play.push(`rtmp://${host}:${rtmp.port}/{app}/{stream}`);
+    } else {
+      for (const route of playRoutes ?? []) {
+        const normalized = normalizeRoute(route);
+        play.push(`rtmp://${host}:${rtmp.port}/${normalized.app}/${normalized.name}`);
+      }
     }
   }
 
   const http = declaration.protocols.http;
   if (http?.enabled && http.playback) {
-    for (const route of http.playback.routes) {
-      const normalized = normalizeRoute(route);
-      httpPlayback.push(`http://${host}:${http.port}/${normalized.app}/${normalized.name}.flv`);
+    const playbackRoutes = routeExamples(http.playback.routes);
+    if (!playbackRoutes) {
+      httpPlayback.push(`http://${host}:${http.port}/{app}/{stream}.flv`);
+    } else {
+      for (const route of playbackRoutes) {
+        const normalized = normalizeRoute(route);
+        httpPlayback.push(`http://${host}:${http.port}/${normalized.app}/${normalized.name}.flv`);
+      }
     }
   }
 
