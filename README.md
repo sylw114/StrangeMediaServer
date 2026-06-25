@@ -63,29 +63,31 @@ server.start();
 
 ## FFmpeg 测试
 
-如果 FFmpeg 位于 `D:\deverapps\dwrg2\ffmpeg` 附近，可先定位：
+本机 FFmpeg 工具位于 `D:\feverapps\dwrg2\ffmpeg`：
 
 ```powershell
-Get-ChildItem D:\deverapps -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue | Select-Object -First 1 FullName
-Get-ChildItem D:\deverapps -Recurse -Filter ffplay.exe -ErrorAction SilentlyContinue | Select-Object -First 1 FullName
+$ffmpegDir = 'D:\feverapps\dwrg2\ffmpeg'
+$ffmpeg = Join-Path $ffmpegDir 'ffmpeg.exe'
+$ffplay = Join-Path $ffmpegDir 'ffplay.exe'
+$ffprobe = Join-Path $ffmpegDir 'ffprobe.exe'
 ```
 
 推测试源：
 
 ```powershell
-ffmpeg.exe -re -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=frequency=1000 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv rtmp://localhost:1935/live/stream
+& $ffmpeg -re -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=frequency=1000 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv rtmp://localhost:1935/live/stream
 ```
 
 RTMP 拉流：
 
 ```powershell
-ffplay.exe rtmp://localhost:1935/live/stream
+& $ffplay rtmp://localhost:1935/live/stream
 ```
 
 HTTP-FLV 播放：
 
 ```powershell
-ffplay.exe http://localhost:8000/live/stream.flv
+& $ffplay http://localhost:8000/live/stream.flv
 ```
 
 ## 接口说明
