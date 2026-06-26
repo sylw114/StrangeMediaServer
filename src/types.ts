@@ -1,6 +1,8 @@
 export type TransportKind = 'tcp' | 'udp';
 export type StreamDirection = 'publish' | 'play';
 export type HttpPlaybackKind = 'flv';
+export type ControlChannelKind = 'none' | 'same-transport' | 'tcp';
+export type PublishConflictPolicy = 'reject' | 'replace';
 
 export interface TransportDeclaration {
   /** 传输层类型。RTMP 使用 tcp；自定义低延迟协议可以使用 udp。 */
@@ -26,11 +28,85 @@ export interface ReliabilityDeclaration {
   retransmitTimeoutMs?: number;
 }
 
+export interface ControlChannelDeclaration {
+  /** 控制/协商通道。UDP 低延迟协议可用 tcp 先建立有状态会话，再用 udp 承载媒体包。 */
+  kind: ControlChannelKind;
+  /** kind 为 tcp 时的协商监听端口；省略时表示复用 media 端口或由 adapter 自行派生。 */
+  port?: number;
+  /** kind 为 tcp 时的监听地址；默认继承协议或服务 bind。 */
+  bind?: string;
+  /** 心跳间隔，毫秒；用于没有天然连接关闭事件的 UDP 媒体面。 */
+  heartbeatMs?: number;
+  /** 超过该时间无心跳或媒体包则认为端点失效。 */
+  timeoutMs?: number;
+  /** 这些控制消息需要确认，常用于 publish/play 建立阶段。 */
+  requireAckFor?: Array<'publish' | 'play' | 'stop' | 'heartbeat'>;
+}
+
+export interface RoutingDeclaration {
+  /** arbitrary 表示按客户端声明的完整路径建流，不做 app/stream 白名单限制。 */
+  pathMode: 'arbitrary' | 'app-stream';
+  /** 同一路径重复 publish 时的处理策略。内网低延迟默认应拒绝第二个发布者。 */
+  publishConflict: PublishConflictPolicy;
+  /** play 早于 publish 时是否允许订阅者等待流出现。 */
+  allowPlayBeforePublish?: boolean;
+}
+
+export interface PacketDeclaration {
+  /** 服务端如何从媒体包中识别流。UDP 推荐 stream-id，并由控制协商绑定到路径。 */
+  streamIdentity: 'path' | 'stream-id' | 'session-id';
+  /** 包内是否携带会话 id。UDP 媒体面通常需要。 */
+  hasSessionId?: boolean;
+  /** 包内是否携带音视频 track id。 */
+  hasTrackId?: boolean;
+  /** 包内是否携带序号，用于丢包统计和乱序重排。 */
+  hasSequence?: boolean;
+  /** 包内是否携带时间戳，用于同步和延迟控制。 */
+  hasTimestamp?: boolean;
+  /** 包内是否能标识关键帧。 */
+  hasKeyframeFlag?: boolean;
+  /** 包内是否能标识 codec/config header，例如 H.264 SPS/PPS 或 AAC sequence header。 */
+  hasConfigFlag?: boolean;
+}
+
+export interface MediaStartupDeclaration {
+  /** 新订阅者从哪里开始拿数据，避免中途加入后解码器没有初始化信息。 */
+  mode: 'immediate' | 'config-then-keyframe' | 'next-keyframe';
+  /** 是否缓存最近的 codec/config header。 */
+  cacheConfig?: boolean;
+  /** 是否缓存最近一个关键帧；低延迟场景可关闭以减少内存和旧帧发送。 */
+  cacheLastKeyframe?: boolean;
+}
+
+export interface RealtimePolicyDeclaration {
+  /** 抖动缓冲时长，毫秒。 */
+  jitterBufferMs?: number;
+  /** 乱序等待窗口，毫秒。 */
+  reorderWindowMs?: number;
+  /** 最大可接受端到端积压，超过后按 overflow 策略处理。 */
+  maxLatencyMs?: number;
+  /** 积压时丢旧包、丢新包，或断开慢订阅者。 */
+  overflow?: 'drop-oldest' | 'drop-newest' | 'disconnect-slow-consumer';
+}
+
 export interface FramingDeclaration {
   /** 协议帧格式。custom 用于外部 adapter 自行解释载荷。 */
   kind: 'rtmp' | 'flv' | 'length-prefixed' | 'datagram' | 'custom';
   /** 单帧最大字节数，用于保护内存和 UDP 分片策略。 */
   maxFrameBytes?: number;
+}
+
+export interface ProtocolRuntimeShapeDeclaration {
+  /** 协议的路由语义，决定 publish/play 如何绑定到流路径。 */
+  routing: RoutingDeclaration;
+  /** 控制/协商面声明；UDP 媒体协议可以通过 TCP 控制面获得连接状态。 */
+  control: ControlChannelDeclaration;
+  /** 媒体包字段声明；adapter 按该约定把私有 packet 转为统一流事件。 */
+  packet: PacketDeclaration;
+  /** 新订阅者启动策略和媒体初始化缓存策略。 */
+  media: MediaStartupDeclaration;
+  /** 内网低延迟实时策略。 */
+  realtime: RealtimePolicyDeclaration;
 }
 
 /**
@@ -74,6 +150,7 @@ export interface ProtocolShapeDeclaration {
   transport: TransportDeclaration;
   framing: FramingDeclaration;
   reliability: ReliabilityDeclaration;
+  shape: ProtocolRuntimeShapeDeclaration;
   publish?: StreamEndpointDeclaration;
   play?: StreamEndpointDeclaration;
   httpPlayback?: HttpPlaybackDeclaration;
@@ -94,6 +171,8 @@ export interface RtmpProtocolDeclaration {
   pingTimeoutSeconds?: number;
   publish?: StreamEndpointDeclaration;
   play?: StreamEndpointDeclaration;
+  /** RTMP 也映射到通用协议形态；省略时运行时使用内置默认 shape。 */
+  shape?: Partial<ProtocolRuntimeShapeDeclaration>;
 }
 
 /**
@@ -135,11 +214,20 @@ export interface StreamConnectionSnapshot {
 
 export interface StreamServerRuntimeInfo {
   declaration: StreamServerDeclaration;
+  shapes: ProtocolRuntimeDescription[];
   urls: {
     publish: string[];
     play: string[];
     httpPlayback: string[];
   };
+}
+
+export interface ProtocolRuntimeDescription {
+  protocol: string;
+  transport: TransportDeclaration;
+  framing: FramingDeclaration;
+  reliability: ReliabilityDeclaration;
+  shape: ProtocolRuntimeShapeDeclaration;
 }
 
 export type StreamServerEvent =
@@ -149,4 +237,12 @@ export type StreamServerEvent =
   | { type: 'player-disconnected'; session: StreamSessionInfo }
   | { type: 'error'; error: Error };
 
-export type StreamServerEventHandler = (event: StreamServerEvent) => void;
+export type StreamServerEventName = StreamServerEvent['type'];
+
+export type StreamServerEventMap = {
+  [Event in StreamServerEvent as Event['type']]: Omit<Event, 'type'>;
+};
+
+export type StreamServerEventHandler<EventName extends StreamServerEventName> = (
+  event: StreamServerEventMap[EventName],
+) => void;

@@ -2,7 +2,10 @@ const dgram = require('node:dgram');
 const http = require('node:http');
 const assert = require('node:assert/strict');
 const {
+  createHttpPlaybackHeaders,
   createStreamServer,
+  LowLatencyUdpProtocol,
+  normalizeHttpPlaybackPath,
   registerProtocolAdapter,
 } = require('../dist');
 
@@ -41,14 +44,11 @@ function httpGet(url) {
       response.on('data', (chunk) => chunks.push(chunk));
       response.on('end', () => resolve({
         statusCode: response.statusCode,
+        headers: response.headers,
         body: Buffer.concat(chunks),
       }));
     }).on('error', reject);
   });
-}
-
-function normalizeHttpPath(url) {
-  return url.split('?')[0].replace(/\.flv$/, '') || '/';
 }
 
 class FixtureUdpAdapter {
@@ -79,14 +79,14 @@ class FixtureUdpAdapter {
 
     if (this.protocolDeclaration.httpPlayback && this.protocolDeclaration.httpPlayback.enabled) {
       this.httpServer = http.createServer((request, response) => {
-        const streamPath = normalizeHttpPath(request.url || '/');
+        const streamPath = normalizeHttpPlaybackPath(request.url || '/');
         const frame = this.frames.get(streamPath);
         if (!frame) {
           response.writeHead(404);
           response.end();
           return;
         }
-        response.writeHead(200, { 'Content-Type': 'video/x-flv' });
+        response.writeHead(200, createHttpPlaybackHeaders());
         response.end(frame);
       });
 
@@ -117,24 +117,35 @@ registerProtocolAdapter({
 });
 
 async function main() {
+  const fixtureProtocol = LowLatencyUdpProtocol.declare({
+    protocol: 'fixture-udp',
+    mediaPort: 29135,
+    bind: '127.0.0.1',
+    controlPort: 29137,
+    httpPlaybackPort: 29136,
+    lossToleranceRatio: 0.05,
+    jitterBufferMs: 20,
+    reorderWindowMs: 0,
+    maxLatencyMs: 120,
+    publish: true,
+  });
+
   const declaration = {
     protocols: {
       custom: [{
-        protocol: 'fixture-udp',
-        transport: { kind: 'udp', port: 29135, bind: '127.0.0.1' },
-        framing: { kind: 'datagram', maxFrameBytes: 1200 },
-        reliability: {
-          mode: 'best-effort',
-          lossToleranceRatio: 0.05,
-          jitterBufferMs: 20,
-          dropLatePackets: true,
-        },
-        publish: { direction: 'publish' },
-        httpPlayback: {
-          enabled: true,
-          port: 29136,
-          bind: '127.0.0.1',
-          kind: ['flv'],
+        ...fixtureProtocol,
+        shape: {
+          ...fixtureProtocol.shape,
+          packet: {
+            streamIdentity: 'path',
+            hasSequence: false,
+            hasTimestamp: false,
+          },
+          media: {
+            mode: 'immediate',
+            cacheConfig: false,
+            cacheLastKeyframe: false,
+          },
         },
       }],
     },
@@ -143,18 +154,21 @@ async function main() {
   const server = createStreamServer(declaration);
   const description = server.describe('127.0.0.1');
   assert.deepEqual(description.urls.publish, ['fixture-udp://127.0.0.1:29135/{app}/{stream}']);
-  assert.deepEqual(description.urls.httpPlayback, ['http://127.0.0.1:29136/{app}/{stream}.flv']);
+  assert.deepEqual(description.urls.httpPlayback, ['http://127.0.0.1:29136/{app}/{stream}']);
+  assert.equal(description.shapes[0].shape.control.kind, 'tcp');
+  assert.equal(description.shapes[0].shape.routing.pathMode, 'arbitrary');
 
   await server.start();
   try {
     const frame = Buffer.from('fixture-http-playback-frame');
     await udpSend(29135, '127.0.0.1', Buffer.concat([Buffer.from('/z/abc\n'), frame]));
 
-    const response = await httpGet('http://127.0.0.1:29136/z/abc.flv');
+    const response = await httpGet('http://127.0.0.1:29136/z/abc');
     assert.equal(response.statusCode, 200);
+    assert.equal(response.headers['content-disposition'], 'inline');
     assert.equal(response.body.toString('utf8'), frame.toString('utf8'));
 
-    const missing = await httpGet('http://127.0.0.1:29136/not/published.flv');
+    const missing = await httpGet('http://127.0.0.1:29136/not/published');
     assert.equal(missing.statusCode, 404);
   } finally {
     await server.stop();

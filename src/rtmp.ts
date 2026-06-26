@@ -2,7 +2,8 @@ import http, { ServerResponse } from 'node:http';
 import net, { Socket } from 'node:net';
 import { createHmac, randomBytes } from 'node:crypto';
 import { ProtocolAdapter, ProtocolAdapterContext } from './runtime';
-import { StreamServerDeclaration, StreamSessionInfo } from './types';
+import { createHttpPlaybackHeaders, normalizeHttpPlaybackPath } from './http';
+import { ProtocolRuntimeShapeDeclaration, StreamServerDeclaration, StreamSessionInfo } from './types';
 
 type RtmpMessage = {
   timestamp: number;
@@ -476,6 +477,9 @@ class RtmpConnection {
     if (command === 'publish') {
       const streamName = typeof values[3] === 'string' ? values[3].split('?')[0] : 'stream';
       const hub = this.adapter.attachPublisher(this, `/${this.app}/${streamName}`);
+      if (!hub) {
+        return;
+      }
       this.setPublisher(hub, hub.path);
       this.sendUserControl(0, 1);
       this.sendCommand(message.streamId || 1, [
@@ -558,6 +562,7 @@ export class RtmpProtocolAdapter implements ProtocolAdapter {
   private rtmpServer: net.Server | null = null;
   private httpServer: http.Server | null = null;
   private context: ProtocolAdapterContext | null = null;
+  private shape: ProtocolRuntimeShapeDeclaration | null = null;
   private hubs = new Map<string, StreamHub>();
   private connections = new Set<RtmpConnection>();
 
@@ -565,6 +570,7 @@ export class RtmpProtocolAdapter implements ProtocolAdapter {
 
   async start(context: ProtocolAdapterContext): Promise<void> {
     this.context = context;
+    this.shape = context.describeProtocol(this.protocol)?.shape ?? null;
     const rtmp = this.declaration.protocols.rtmp;
     if (!rtmp?.enabled) return;
 
@@ -620,6 +626,11 @@ export class RtmpProtocolAdapter implements ProtocolAdapter {
   attachPublisher(connection: RtmpConnection, path: string) {
     const hub = this.getHub(path);
     if (hub.publisher) {
+      if (this.shape?.routing.publishConflict !== 'replace') {
+        connection.close();
+        this.emitError(new Error(`RTMP stream already has a publisher: ${path}`));
+        return null;
+      }
       hub.publisher.close();
     }
     hub.publisher = connection;
@@ -670,13 +681,9 @@ export class RtmpProtocolAdapter implements ProtocolAdapter {
   }
 
   private handleHttp(url: string, response: ServerResponse) {
-    const path = url.split('?')[0].replace(/\.flv$/, '');
+    const path = normalizeHttpPlaybackPath(url);
     const hub = this.getHub(path);
-    response.writeHead(200, {
-      'Content-Type': 'video/x-flv',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    });
+    response.writeHead(200, createHttpPlaybackHeaders());
     response.write(Buffer.from('FLV\x01\x05\x00\x00\x00\x09\x00\x00\x00\x00', 'binary'));
     hub.flvClients.add(response);
     for (const message of this.cachedMessages(hub.cache)) {

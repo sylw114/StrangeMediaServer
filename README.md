@@ -16,26 +16,25 @@ npm run build
 ## 声明 RTMP 推流和拉流
 
 ```ts
-import { createStreamServer } from '@livesuite/stream-server';
+import { createStreamServer, RtmpProtocol } from '@livesuite/stream-server';
 
 const server = createStreamServer({
   name: 'LiveSuite RTMP',
   protocols: {
-    rtmp: {
-      enabled: true,
+    rtmp: RtmpProtocol.declare({
       port: 1935,
-      publish: {
-        direction: 'publish',
-      },
-      play: {
-        direction: 'play',
-      },
-    },
+      publish: true,
+      play: true,
+    }),
   },
 });
 
-server.onEvent((event) => {
-  console.log(event.type, event);
+server.on('published', (event) => {
+  console.log(event.session.streamPath);
+});
+
+server.on('error', (event) => {
+  console.error(event.error);
 });
 
 server.start();
@@ -85,53 +84,59 @@ RTMP 拉流：
 - `StreamServerDeclaration`：完整服务声明，包含要启动的协议。
 - `RtmpProtocolDeclaration`：RTMP 端口、推流和拉流能力声明；不限制流路径。
 - `HttpProtocolDeclaration`：顶层 HTTP 播放端口和 HTTP-FLV 播放能力声明；用于需要全局 HTTP 出口的内置协议组合。
-- `ProtocolShapeDeclaration`：自定义协议形态声明，包含 transport、framing、reliability。
+- `ProtocolShapeDeclaration`：自定义协议形态声明，包含 transport、framing、reliability 和运行时 shape。
+- `ProtocolRuntimeShapeDeclaration`：声明协议服务能跑起来所需的最小语义，包括路由、控制协商、包字段、媒体启动和实时策略。
 - `HttpPlaybackDeclaration`：协议级 HTTP 拉流出口声明；自定义协议可以用它把私有传输暴露成 HTTP-FLV 等通用格式。
 - `registerProtocolAdapter()`：注册自定义协议 adapter，运行时会按 `protocol` 名称匹配。
 - `createStreamServer()`：创建控制器，业务层只需要使用这个工厂函数。
 - `DeclarativeStreamServer.start()`：启动声明中启用的协议服务。
 - `DeclarativeStreamServer.stop()`：停止服务并释放端口。
-- `DeclarativeStreamServer.onEvent()`：监听推流、断流、播放连接、播放断开和错误。
+- `DeclarativeStreamServer.on()`：监听指定事件，例如 `published`、`publish-ended`、`player-connected`、`player-disconnected`、`error`。
+- `DeclarativeStreamServer.off()`：移除指定事件监听器。
+- `DeclarativeStreamServer.once()`：只监听一次指定事件。
 - `DeclarativeStreamServer.snapshot()`：获取当前推流端和播放端连接快照。
 - `DeclarativeStreamServer.describe()`：根据声明生成推流、拉流、HTTP 播放地址。
+- `RtmpProtocol`：内置 RTMP 协议声明类，可直接 `RtmpProtocol.declare()` 生成声明。
+- `CustomProtocol`：通用自定义协议声明类，用于把调用者自己的协议形态整理成运行时声明。
+- `LowLatencyUdpProtocol`：内网低延迟 UDP 协议预设类，默认生成 UDP 媒体面和可选 TCP 控制面声明。
+- `RtmpProtocolAdapter`：内置 RTMP adapter 类；通常不需要手动实例化，但可供上层服务或测试直接导入。
 
 ## 自定义 UDP 协议形态
 
-UDP 协议可能没有重传机制，所以声明中必须显式描述可靠性策略：
+自定义协议面向内网低延迟场景，默认假设可信网络、不加密、实时优先、UDP 媒体面优先。UDP 媒体面可以没有天然连接状态，但协议可以先通过 TCP 控制/协商面建立会话，再把媒体包交给 UDP 端口发送；声明里的 `shape.control` 就用于表达这个设计。
+
+UDP 协议可能没有重传机制，所以声明中必须显式描述可靠性和实时策略：
 
 ```ts
+import { LowLatencyUdpProtocol } from '@livesuite/stream-server';
+
 const declaration = {
   protocols: {
-    custom: [{
+    custom: [LowLatencyUdpProtocol.declare({
       protocol: 'livesuite-low-latency-v1',
-      transport: { kind: 'udp', port: 25000 },
-      framing: { kind: 'datagram', maxFrameBytes: 1200 },
-      reliability: {
-        mode: 'best-effort',
-        lossToleranceRatio: 0.03,
-        jitterBufferMs: 30,
-        reorderWindowMs: 12,
-        dropLatePackets: true,
-      },
-      publish: {
-        direction: 'publish',
-      },
-      play: {
-        direction: 'play',
-      },
-      httpPlayback: {
-        enabled: true,
-        port: 25001,
-        kind: ['flv'],
-      },
-    }],
+      mediaPort: 25000,
+      controlPort: 25002,
+      httpPlaybackPort: 25001,
+      publish: true,
+      play: true,
+    })],
   },
 };
 ```
 
-运行时会拒绝 `transport.kind: 'udp'` 同时声明 `reliability.mode: 'reliable'` 的配置，避免把无重传协议误当作可靠流处理。
+这些字段的作用：
 
-`httpPlayback` 是协议级出口，不会限制流路径。上面的声明会生成类似 `http://localhost:25001/{app}/{stream}.flv` 的地址模板；adapter 可以按自己的协议形态把 `/z/abc` 这样的任意流路径转成 HTTP 响应。
+- `routing`：声明流路径语义。`arbitrary` 表示 `/z/abc` 这类任意路径都由协议声明或协商决定，不做白名单限制。
+- `control`：声明控制/协商面。内网低延迟 UDP 可以用 `kind: 'tcp'` 先协商 publish/play、会话 id、stream id 和心跳，再用 UDP 发媒体包。
+- `packet`：声明媒体包里必须能读到哪些字段，例如 session、track、sequence、timestamp、keyframe/config 标记。
+- `media`：声明新拉流端从 config 和关键帧开始，避免中途加入时解码器缺少初始化信息。
+- `realtime`：声明低延迟策略。积压时默认丢旧包，而不是为了完整性无限缓存。
+
+运行时会拒绝 `transport.kind: 'udp'` 同时声明 `reliability.mode: 'reliable'` 的配置，避免把无重传协议误当作可靠流处理。若 UDP 协议没有 TCP 控制面，也必须在 packet 里携带 session id 或直接携带 path identity，保证服务端能把媒体包绑定到流。
+
+`httpPlayback` 是协议级出口，不会限制流路径。上面的声明会生成类似 `http://localhost:25001/{app}/{stream}` 的地址模板；adapter 可以按自己的协议形态把 `/z/abc` 这样的任意流路径转成 HTTP 响应。HTTP 响应建议使用 `createHttpPlaybackHeaders()`，其中 `Content-Disposition: inline` 会提示浏览器不要按附件下载。
+
+RTMP 也会被运行时描述成同一套 shape：TCP 可靠传输、RTMP framing、同连接控制面、`config-then-keyframe` 媒体启动策略。当前 RTMP 编解码仍由内置 adapter 处理，但对外描述和自定义协议保持一致，方便后续逐步迁移共享的会话、路由和缓存逻辑。
 
 ## 自定义协议 HTTP 拉流测试
 
@@ -141,4 +146,4 @@ const declaration = {
 npm run test:custom-http
 ```
 
-测试会启动 UDP 自定义协议端口，向 `/z/abc` 推入一帧数据，然后通过 `http://127.0.0.1:29136/z/abc.flv` 拉回并校验内容，同时确认未发布路径返回 404。
+测试会启动 UDP 自定义协议端口，向 `/z/abc` 推入一帧数据，然后通过 `http://127.0.0.1:29136/z/abc` 拉回并校验内容和 inline 响应头，同时确认未发布路径返回 404。
