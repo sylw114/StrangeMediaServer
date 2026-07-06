@@ -4,14 +4,11 @@ LiveSuite 的声明式流服务器接口。业务侧声明协议、端口、推�
 
 本包不依赖 `node-media-server`。协议实现通过 adapter 注册，RTMP 是内置 adapter；HTTP-FLV 是可声明的播放出口，适合把 ffplay 等工具无法直接播放的自定义协议转成通用拉流面。
 
-## 安装与构建
+## 构建
 
 ```bash
-npm install
 npm run build
 ```
-
-在 LiveSuite 中建议作为 submodule 放在 `stream-server/`，并通过 `file:stream-server` 依赖。
 
 ## 声明 RTMP 推流和拉流
 
@@ -52,31 +49,24 @@ server.start();
 
 ## FFmpeg 测试
 
-本机 FFmpeg 工具位于 `D:\feverapps\dwrg2\ffmpeg`：
-
-```powershell
-$ffmpegDir = 'D:\feverapps\dwrg2\ffmpeg'
-$ffmpeg = Join-Path $ffmpegDir 'ffmpeg.exe'
-$ffplay = Join-Path $ffmpegDir 'ffplay.exe'
-$ffprobe = Join-Path $ffmpegDir 'ffprobe.exe'
-```
+以下命令假设 `ffmpeg` 和 `ffplay` 已在 PATH 中。
 
 推测试源：
 
 ```powershell
-& $ffmpeg -re -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=frequency=1000 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv rtmp://localhost:1935/live/stream
+ffmpeg -re -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=frequency=1000 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv rtmp://localhost:1935/live/stream
 ```
 
 也可以推到任意路径：
 
 ```powershell
-& $ffmpeg -re -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=frequency=1000 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv rtmp://localhost:1935/z/abc
+ffmpeg -re -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=frequency=1000 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv rtmp://localhost:1935/z/abc
 ```
 
 RTMP 拉流：
 
 ```powershell
-& $ffplay rtmp://localhost:1935/live/stream
+ffplay rtmp://localhost:1935/live/stream
 ```
 
 ## 接口说明
